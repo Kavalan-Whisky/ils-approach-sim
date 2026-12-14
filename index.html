@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ILS 儀器進場模擬 ILS Approach Sim</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"Noto Sans TC",sans-serif;background:#0b1220;color:#e8eef7}
+header{padding:20px 16px 8px;max-width:1100px;margin:auto}h1{margin:0;font-size:1.55rem}.sub{color:#9fb3c8;margin-top:6px;line-height:1.6}
+main{max-width:1100px;margin:auto;padding:12px 16px 28px;display:grid;gap:14px}
+.card{background:#131e30;border:1px solid #263650;border-radius:14px;padding:16px}
+.grid{display:grid;gap:14px}@media(min-width:820px){.grid{grid-template-columns:340px 1fr}}
+label{display:block;font-size:.9rem;color:#c6d4e6;margin:12px 0 4px}label b{float:right;color:#7dd3fc}
+input[type=range]{width:100%;accent-color:#38bdf8}select{width:100%;padding:9px;border-radius:8px;background:#0b1220;color:#e8eef7;border:1px solid #335}
+button{background:#0284c7;color:#fff;border:0;border-radius:9px;padding:11px 16px;font-size:1rem;cursor:pointer;margin:6px 6px 0 0}
+button.secondary{background:#334155}canvas{width:100%;height:auto;background:#08101e;border-radius:10px;display:block}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin-top:12px}
+.stat{background:#0b1626;border-radius:10px;padding:10px}.stat small{color:#8fa6bd;display:block}.stat strong{font-size:1.12rem;color:#bae6fd}
+#verdict{font-size:1.05rem;line-height:1.7}.warn{color:#fbbf24}.good{color:#4ade80}.bad{color:#f87171}
+footer{max-width:1100px;margin:auto;padding:0 16px 30px;color:#8fa6bd;font-size:.85rem;line-height:1.7}
+code{color:#7dd3fc}
+</style>
+</head>
+<body>
+<header>
+<h1>✈️ ILS 儀器進場模擬 <span style="color:#7dd3fc">ILS Approach Sim</span></h1>
+<p class="sub">Localizer（左右定位）與 Glideslope（下滑道）波束幾何、CDI 偏移、側風修正角與決斷高度（DH）進場模擬。波束是<strong>角度</strong>而非距離：同樣的橫向誤差，離跑道越近，CDI 偏移越大——這正是進場末段越來越敏感的原因。</p>
+</header>
+<main>
+<div class="grid">
+<section class="card" aria-label="參數">
+<h2>進場參數</h2>
+<label>起始距離 <b id="v-dist"></b></label><input id="dist" type="range" min="3" max="15" step="0.5" value="10">
+<label>起始橫向偏移（右正） <b id="v-lat"></b></label><input id="lat" type="range" min="-800" max="800" step="20" value="350">
+<label>起始高度誤差（高於下滑道正） <b id="v-alt"></b></label><input id="alt" type="range" min="-300" max="300" step="10" value="120">
+<label>真空速 TAS <b id="v-tas"></b></label><input id="tas" type="range" min="80" max="180" step="5" value="140">
+<label>風速 <b id="v-wind"></b></label><input id="wind" type="range" min="0" max="40" step="1" value="18">
+<label>風向相對跑道（°，正＝右側風） <b id="v-wdir"></b></label><input id="wdir" type="range" min="-180" max="180" step="5" value="70">
+<label>下滑道角度 <b id="v-gs"></b></label><input id="gs" type="range" min="2.5" max="4" step="0.1" value="3">
+<label>決斷高度 DH（ft AGL） <b id="v-dh"></b></label><input id="dh" type="range" min="50" max="600" step="10" value="200">
+<label>側風修正準確度 <b id="v-skill"></b></label><input id="skill" type="range" min="0" max="100" step="5" value="85">
+<button id="run">▶ 模擬進場</button><button id="reset" class="secondary">重設</button>
+<p class="sub">引導模型：橫向／垂直誤差以一階收斂（時間常數約 22 s／18 s）修正，未修正的側風分量造成持續漂移。CDI 採 2 點滿刻度顯示。</p>
+</section>
+<section class="card">
+<h2>俯視圖與 CDI</h2>
+<canvas id="cv" width="720" height="460"></canvas>
+<div class="stats" id="stats"></div>
+<p id="verdict"></p>
+</section>
+</div>
+<section class="card">
+<h2>波束幾何速算</h2>
+<p>Localizer 滿刻度 <code>±2.5°</code>、Glideslope 滿刻度 <code>±0.7°</code>（典型值）。在距離 <span id="beamDist"></span> 處，LOC 滿刻度半寬約 <strong id="beamLoc"></strong>，GS 滿刻度半高約 <strong id="beamGs"></strong>。也就是說 1 點 LOC 偏移在 10 NM 外代表數百公尺，到了跑道頭只剩幾十公尺。</p>
+<p class="sub">公式：偏移角 = atan(橫向距離 ÷ 距離)；下滑道高度 = 距離 × tan(下滑角) + 門檻穿越高度 15 m；下降率 ≈ 地速(kt) × tan(下滑角) × 101.27 ft/min；側風修正角 crab = asin(側風分量 ÷ TAS)。</p>
+</section>
+</main>
+<footer>
+<p><strong>免責聲明：</strong>本網站為非營利教育用途，教學用途、非官方航行資料。所有波束角度、引導與風修正模型皆為簡化示意／教學模型近似，不可作為實際飛行、航行或訓練決策依據；實際 ILS 程序與限制請以官方航行資料（AIP／航圖）與合格教官指導為準。</p>
+</footer>
+<script>
+"use strict";
+var LOC_FULL_DEG=2.5, GS_FULL_DEG=0.7, CDI_DOTS=2, TCH_M=15, FT_M=0.3048, NM_M=1852, KT_MS=0.514444;
+function clamp(x,a,b){return Math.max(a,Math.min(b,x));}
+function rad(d){return d*Math.PI/180;} function deg(r){return r*180/Math.PI;}
+// Positive = aircraft right of course centreline.
+function locDeviationDeg(lateralM,distM){return deg(Math.atan2(lateralM,Math.max(1,distM)));}
+// CDI needle deflects TOWARD the course: aircraft right -> needle left (negative).
+function locNeedleDots(lateralM,distM){return -clamp(locDeviationDeg(lateralM,distM)/LOC_FULL_DEG,-1,1)*CDI_DOTS;}
+function glidepathHeightM(distM,gsDeg){return Math.max(0,distM)*Math.tan(rad(gsDeg==null?3:gsDeg))+TCH_M;}
+// Positive = above glidepath. Needle deflects down (negative) when above.
+function gsDeviationDeg(altM,distM,gsDeg){return deg(Math.atan2(altM-glidepathHeightM(distM,gsDeg),Math.max(1,distM)));}
+function gsNeedleDots(altM,distM,gsDeg){return -clamp(gsDeviationDeg(altM,distM,gsDeg)/GS_FULL_DEG,-1,1)*CDI_DOTS;}
+function beamHalfWidthM(distM,fullDeg){return distM*Math.tan(rad(fullDeg));}
+// relWindDeg: direction wind blows FROM relative to runway heading; + = from the right.
+function windComponents(windKt,relWindDeg){
+  var head=windKt*Math.cos(rad(relWindDeg));        // + headwind
+  var cross=windKt*Math.sin(rad(relWindDeg));       // + from right, pushes aircraft left
+  return {headwindKt:head,crosswindKt:cross};
+}
+function crabAngleDeg(windKt,relWindDeg,tasKt){
+  var c=windComponents(windKt,relWindDeg).crosswindKt;
+  return deg(Math.asin(clamp(c/Math.max(1,tasKt),-1,1))); // + = nose right, into a right crosswind
+}
+function groundSpeedKt(tasKt,windKt,relWindDeg){
+  var crab=crabAngleDeg(windKt,relWindDeg,tasKt);
+  return tasKt*Math.cos(rad(crab))-windComponents(windKt,relWindDeg).headwindKt;
+}
+function descentRateFpm(gsKt,gsDeg){return gsKt*Math.tan(rad(gsDeg==null?3:gsDeg))*101.27;}
+function simulateApproach(p){
+  p=p||{};
+  var distM=(p.distNm==null?10:p.distNm)*NM_M, lat=p.lateralM||0;
+  var gsDeg=p.gsDeg==null?3:p.gsDeg, tas=p.tasKt==null?140:p.tasKt;
+  var wind=p.windKt||0, wdir=p.relWindDeg||0, dhFt=p.dhFt==null?200:p.dhFt;
+  var skill=clamp(p.crabAccuracy==null?0.85:p.crabAccuracy,0,1);
+  var alt=glidepathHeightM(distM,gsDeg)+(p.altErrM||0);
+  var gsKt=groundSpeedKt(tas,wind,wdir), gsMs=Math.max(10,gsKt*KT_MS);
+  var crossMs=windComponents(wind,wdir).crosswindKt*KT_MS; // from right -> drift left (-lat)
+  var driftMs=-crossMs*(1-skill);
+  var dt=0.5,t=0,traj=[],dhState=null,maxLoc=0,maxGs=0;
+  while(distM>0&&t<1800){
+    var locD=locNeedleDots(lat,distM), gsD=gsNeedleDots(alt,distM,gsDeg);
+    maxLoc=Math.max(maxLoc,Math.abs(locD)); maxGs=Math.max(maxGs,Math.abs(gsD));
+    traj.push({t:t,distM:distM,latM:lat,altM:alt,locDots:locD,gsDots:gsD});
+    if(!dhState&&alt/FT_M<=dhFt){
+      dhState={t:t,distM:distM,latM:lat,altFt:alt/FT_M,locDots:locD,gsDots:gsD,
+        stable:Math.abs(locD)<=1&&Math.abs(gsD)<=1};
+    }
+    // Guidance: first-order error convergence + residual wind drift.
+    var latVel=-lat/22+driftMs;
+    var altErr=alt-glidepathHeightM(distM,gsDeg);
+    var vertVel=-gsMs*Math.tan(rad(gsDeg))-altErr/18;
+    lat+=latVel*dt; alt+=vertVel*dt; distM-=gsMs*dt; t+=dt;
+    if(alt<0)alt=0;
+  }
+  traj.push({t:t,distM:0,latM:lat,altM:alt,locDots:locNeedleDots(lat,50),gsDots:gsNeedleDots(alt,50,gsDeg)});
+  var goAround=!!(dhState&&!dhState.stable);
+  return {trajectory:traj,durationSec:t,groundSpeedKt:gsKt,crabDeg:crabAngleDeg(wind,wdir,tas),
+    descentRateFpm:descentRateFpm(gsKt,gsDeg),dh:dhState,goAround:goAround,
+    touchdownLatM:lat,maxLocDots:maxLoc,maxGsDots:maxGs,
+    outcome:goAround?"go-around":(Math.abs(lat)<=23?"landed-centreline":"landed-offset")};
+}
+var state={result:null};
+function $(id){return document.getElementById(id);}
+function params(){return {distNm:+$("dist").value,lateralM:+$("lat").value,altErrM:+$("alt").value,
+  tasKt:+$("tas").value,windKt:+$("wind").value,relWindDeg:+$("wdir").value,gsDeg:+$("gs").value,
+  dhFt:+$("dh").value,crabAccuracy:+$("skill").value/100};}
+function labels(){var p=params();
+  $("v-dist").textContent=p.distNm+" NM";$("v-lat").textContent=p.lateralM+" m";
+  $("v-alt").textContent=p.altErrM+" m";$("v-tas").textContent=p.tasKt+" kt";
+  $("v-wind").textContent=p.windKt+" kt";$("v-wdir").textContent=p.relWindDeg+"°";
+  $("v-gs").textContent=p.gsDeg.toFixed(1)+"°";$("v-dh").textContent=p.dhFt+" ft";
+  $("v-skill").textContent=Math.round(p.crabAccuracy*100)+"%";
+  $("beamDist").textContent=p.distNm+" NM";
+  $("beamLoc").textContent=Math.round(beamHalfWidthM(p.distNm*NM_M,LOC_FULL_DEG))+" m";
+  $("beamGs").textContent=Math.round(beamHalfWidthM(p.distNm*NM_M,GS_FULL_DEG))+" m";}
+function draw(r,idx){
+  var cv=$("cv");if(!cv)return;var ctx=null;
+  try{ctx=cv.getContext&&cv.getContext("2d");}catch(e){ctx=null;}
+  if(!ctx)return;
+  var W=cv.width,H=cv.height;ctx.clearRect(0,0,W,H);
+  var traj=r.trajectory,maxD=traj[0].distM;
+  function X(d){return 60+(1-d/maxD)*(W-220);} function Y(lat){return H/2-clamp(lat,-900,900)/900*(H/2-40);}
+  // LOC beam wedge
+  ctx.fillStyle="rgba(56,189,248,.13)";ctx.beginPath();
+  ctx.moveTo(X(0),Y(0));ctx.lineTo(X(maxD),Y(beamHalfWidthM(maxD,LOC_FULL_DEG)));
+  ctx.lineTo(X(maxD),Y(-beamHalfWidthM(maxD,LOC_FULL_DEG)));ctx.closePath();ctx.fill();
+  ctx.strokeStyle="#38bdf8";ctx.setLineDash([6,5]);ctx.beginPath();ctx.moveTo(X(maxD),Y(0));ctx.lineTo(X(0),Y(0));ctx.stroke();ctx.setLineDash([]);
+  // runway
+  ctx.fillStyle="#475569";ctx.fillRect(X(0),Y(23),70,Y(-23)-Y(23));
+  ctx.fillStyle="#e2e8f0";ctx.font="13px sans-serif";ctx.fillText("跑道 RWY",X(0)+4,Y(0)+4);
+  // trajectory
+  ctx.strokeStyle="#facc15";ctx.lineWidth=2.5;ctx.beginPath();
+  traj.forEach(function(s,i){var x=X(s.distM),y=Y(s.latM);i?ctx.lineTo(x,y):ctx.moveTo(x,y);});ctx.stroke();ctx.lineWidth=1;
+  var s=traj[Math.min(idx==null?traj.length-1:idx,traj.length-1)];
+  ctx.fillStyle="#fff";ctx.beginPath();ctx.arc(X(s.distM),Y(s.latM),6,0,7);ctx.fill();
+  ctx.fillStyle="#9fb3c8";ctx.fillText("距離 "+(s.distM/NM_M).toFixed(1)+" NM · 高度 "+Math.round(s.altM/FT_M)+" ft",60,26);
+  // CDI instrument
+  var cx=W-95,cy=H/2,R=72;
+  ctx.strokeStyle="#64748b";ctx.beginPath();ctx.arc(cx,cy,R,0,7);ctx.stroke();
+  ctx.fillStyle="#cbd5e1";
+  [-2,-1,1,2].forEach(function(d){ctx.beginPath();ctx.arc(cx+d*R/2.6,cy,3.5,0,7);ctx.fill();
+    ctx.beginPath();ctx.arc(cx,cy+d*R/2.6,3.5,0,7);ctx.fill();});
+  ctx.strokeStyle="#f87171";ctx.lineWidth=3;
+  ctx.beginPath();ctx.moveTo(cx+s.locDots*R/2.6,cy-R+8);ctx.lineTo(cx+s.locDots*R/2.6,cy+R-8);ctx.stroke();
+  ctx.strokeStyle="#4ade80";ctx.beginPath();ctx.moveTo(cx-R+8,cy+s.gsDots*R/2.6);ctx.lineTo(cx+R-8,cy+s.gsDots*R/2.6);ctx.stroke();
+  ctx.lineWidth=1;ctx.fillStyle="#e2e8f0";ctx.fillText("CDI",cx-12,cy-R-10);
+  ctx.fillStyle="#f87171";ctx.fillText("LOC "+s.locDots.toFixed(2)+" 點",cx-42,cy+R+22);
+  ctx.fillStyle="#4ade80";ctx.fillText("GS "+s.gsDots.toFixed(2)+" 點",cx-42,cy+R+42);
+}
+function render(){
+  labels();var r=simulateApproach(params());state.result=r;draw(r);
+  var dh=r.dh;
+  var cards=[["地速",r.groundSpeedKt.toFixed(0)+" kt"],["側風修正角 crab",r.crabDeg.toFixed(1)+"°"],
+    ["下降率",Math.round(r.descentRateFpm)+" ft/min"],["進場時間",Math.round(r.durationSec)+" s"],
+    ["DH 時 LOC",dh?dh.locDots.toFixed(2)+" 點":"—"],["DH 時 GS",dh?dh.gsDots.toFixed(2)+" 點":"—"],
+    ["最大 LOC 偏移",r.maxLocDots.toFixed(2)+" 點"],["觸地橫向偏移",r.touchdownLatM.toFixed(0)+" m"]];
+  $("stats").innerHTML=cards.map(function(c){return '<div class="stat"><small>'+c[0]+"</small><strong>"+c[1]+"</strong></div>";}).join("");
+  var v=$("verdict");
+  if(r.goAround){v.innerHTML='<span class="bad"><strong>決斷高度未達穩定進場標準（任一偏移 &gt; 1 點）→ 應重飛 Go Around。</strong></span>';}
+  else if(r.outcome==="landed-centreline"){v.innerHTML='<span class="good"><strong>穩定進場，於跑道中心線附近觸地。</strong></span> DH 時偏移在 1 點內。';}
+  else{v.innerHTML='<span class="warn"><strong>DH 標準內，但觸地橫向偏移較大。</strong></span> 提高側風修正準確度或提早修正可改善。';}
+}
+var anim=null;
+function animate(){
+  render();var r=state.result,i=0;
+  if(typeof requestAnimationFrame!=="function")return;
+  if(anim)cancelAnimationFrame(anim);
+  function step(){i+=Math.max(1,Math.floor(r.trajectory.length/160));draw(r,i);
+    if(i<r.trajectory.length-1)anim=requestAnimationFrame(step);}
+  step();
+}
+["dist","lat","alt","tas","wind","wdir","gs","dh","skill"].forEach(function(id){
+  $(id).addEventListener("input",render);});
+$("run").addEventListener("click",animate);
+$("reset").addEventListener("click",function(){
+  var d={dist:10,lat:350,alt:120,tas:140,wind:18,wdir:70,gs:3,dh:200,skill:85};
+  Object.keys(d).forEach(function(k){$(k).value=d[k];});render();});
+render();
+window.__app={LOC_FULL_DEG:LOC_FULL_DEG,GS_FULL_DEG:GS_FULL_DEG,CDI_DOTS:CDI_DOTS,
+  locDeviationDeg:locDeviationDeg,locNeedleDots:locNeedleDots,glidepathHeightM:glidepathHeightM,
+  gsDeviationDeg:gsDeviationDeg,gsNeedleDots:gsNeedleDots,beamHalfWidthM:beamHalfWidthM,
+  windComponents:windComponents,crabAngleDeg:crabAngleDeg,groundSpeedKt:groundSpeedKt,
+  descentRateFpm:descentRateFpm,simulateApproach:simulateApproach,state:state,render:render};
+</script>
+</body>
+</html>
